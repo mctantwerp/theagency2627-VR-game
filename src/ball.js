@@ -79,6 +79,64 @@ export function createBall(scene, feedback = () => {}, practice = false, layout 
     return true;
   }
 
+  function advanceInCup(dt) {
+    const position = mesh.position;
+    const dx = velocity.x * dt;
+    const dz = velocity.y * dt;
+    position.x += dx;
+    position.z += dz;
+    mesh.rotateOnWorldAxis(rollAxis.set(dz, 0, -dx).normalize(), Math.hypot(dx, dz) / radius);
+    verticalSpeed -= 9.81 * dt;
+    position.y += verticalSpeed * dt;
+
+    const radialX = position.x - cup.x;
+    const radialZ = position.z - cup.z;
+    const distance = Math.hypot(radialX, radialZ);
+    if (distance >= cup.radius && position.y >= 0) {
+      position.y = Math.max(radius, position.y);
+      verticalSpeed = Math.max(0, verticalSpeed);
+      dropping = false;
+      return;
+    }
+
+    // Above the lip the nearest solid point is on the rim. Below it the
+    // nearest point is on the cylindrical wall at the ball's own height.
+    const clearance = cup.radius - distance;
+    const aboveLip = Math.max(0, position.y);
+    const separation = Math.hypot(clearance, aboveLip);
+    if (distance > 0 && separation < radius && separation > 0) {
+      const horizontal = -Math.abs(clearance) / separation;
+      const nx = horizontal * radialX / distance;
+      const nz = horizontal * radialZ / distance;
+      const ny = aboveLip / separation;
+      const penetration = radius - separation;
+      position.x += nx * penetration;
+      position.z += nz * penetration;
+      position.y += ny * penetration;
+      const approach = velocity.x * nx + verticalSpeed * ny + velocity.y * nz;
+      if (approach < 0) {
+        const impulse = -approach * (aboveLip > 0 ? 1 : 1.28);
+        velocity.x += impulse * nx;
+        velocity.y += impulse * nz;
+        verticalSpeed += impulse * ny;
+      }
+    }
+
+    const floor = radius - cup.depth;
+    if (position.y <= floor) {
+      position.y = floor;
+      verticalSpeed = -verticalSpeed * 0.18;
+      velocity.multiplyScalar(0.65);
+      if (verticalSpeed < 0.09 && velocity.length() < 0.06) {
+        velocity.set(0, 0);
+        verticalSpeed = 0;
+        dropping = false;
+        holed = true;
+        feedback('cup');
+      }
+    }
+  }
+
   function advance(dt) {
     const { position } = mesh;
     if (ridingLoop) {
@@ -95,13 +153,7 @@ export function createBall(scene, feedback = () => {}, practice = false, layout 
       return;
     }
     if (dropping) {
-      verticalSpeed -= 9.8 * dt;
-      position.y = Math.max(radius - cup.depth, position.y + verticalSpeed * dt);
-      if (position.y === radius - cup.depth) {
-        dropping = false;
-        holed = true;
-        feedback('cup');
-      }
+      advanceInCup(dt);
       return;
     }
     const oldX = position.x;
@@ -176,17 +228,11 @@ export function createBall(scene, feedback = () => {}, practice = false, layout 
     if (position.y === radius && verticalSpeed === 0) {
       const dx = position.x - oldX;
       const dz = position.z - oldZ;
-      const travelSquared = dx * dx + dz * dz;
-      const crossing = travelSquared > 0
-        ? THREE.MathUtils.clamp(((cup.x - oldX) * dx + (cup.z - oldZ) * dz) / travelSquared, 0, 1)
-        : 0;
-      const cupX = oldX + crossing * dx;
-      const cupZ = oldZ + crossing * dz;
-      if (Math.hypot(cupX - cup.x, cupZ - cup.z) < cup.radius - radius) {
-        position.x = cupX;
-        position.z = cupZ;
+      if (Math.hypot(position.x - cup.x, position.z - cup.z) < cup.radius) {
         dropping = true;
-        velocity.set(0, 0);
+        position.x = oldX;
+        position.z = oldZ;
+        advanceInCup(dt);
         return;
       }
       rollAxis.set(dz, 0, -dx);
@@ -204,7 +250,7 @@ export function createBall(scene, feedback = () => {}, practice = false, layout 
     }
     let remaining = Math.min(delta, 0.05);
     while (remaining > 0 && !isAtRest() && !holed) {
-      const step = Math.min(remaining, 1 / 120);
+      const step = Math.min(remaining, 1 / 240);
       advance(step);
       remaining -= step;
     }

@@ -258,19 +258,30 @@ test('the green has an opening and the ball falls through before scoring', () =>
   assert.ok(ball.mesh.visible);
   assert.ok(!ball.isHoled());
   assert.ok(!ball.isAtRest());
+  const entryZ = ball.mesh.position.z;
+  ball.update(1 / 90);
+  assert.ok(ball.mesh.position.z < entryZ);
   finishPutt(ball);
   assert.ok(ball.isHoled());
   assert.ok(Math.abs(ball.mesh.position.y - (ball.radius - cup.depth)) < 1e-8);
   assert.deepEqual(events, ['putt', 'cup']);
 });
 
-test('a fast putt through the opening drops but a wide putt stays on the green', () => {
-  for (const [x, expected] of [[cup.x, true], [cup.x + cup.radius + 0.03, false]]) {
-    const ball = createBall(new THREE.Scene(), undefined, true);
-    ball.mesh.position.set(x, ball.radius, cup.z + 0.8);
-    assert.ok(ball.strike(0, -4));
-    for (let frame = 0; frame < 40; frame++) ball.update(1 / 90);
-    assert.equal(ball.isHoled(), expected);
+test('fast and grazing putts can climb out of the rim, while wide putts stay level', () => {
+  for (const fps of [72, 90, 120]) {
+    for (const [offset, speed] of [[0, 6], [cup.radius - 0.008, 2], [cup.radius + 0.03, 2]]) {
+      const ball = createBall(new THREE.Scene(), undefined, true);
+      ball.mesh.position.set(cup.x + offset, ball.radius, cup.z + 0.38);
+      assert.ok(ball.strike(0, -speed));
+      let lowest = ball.radius;
+      for (let frame = 0; frame < fps && ball.mesh.position.z >= cup.z - cup.radius; frame++) {
+        ball.update(1 / fps);
+        lowest = Math.min(lowest, ball.mesh.position.y);
+      }
+      assert.ok(ball.mesh.position.z < cup.z - cup.radius);
+      assert.equal(lowest < ball.radius, offset < cup.radius);
+      assert.equal(ball.isHoled(), false);
+    }
   }
 });
 
